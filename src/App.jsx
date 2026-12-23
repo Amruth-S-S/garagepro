@@ -11,6 +11,7 @@ import Customers from './pages/Customers.jsx';
 import JobCards from './pages/JobCards.jsx';
 import Documents from './pages/Documents.jsx';
 import Users from './pages/Users.jsx';
+import Organization from './pages/Organization.jsx';
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -36,6 +37,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Home user={user} />} />
         <Route path="/dashboard" element={guard('dashboard', <Dashboard user={user} />)} />
+        <Route path="/organization" element={guard('organization', <Organization />)} />
         <Route path="/employees" element={guard('employee', <Employees />)} />
         <Route path="/uom" element={guard('uom', <Uoms />)} />
         <Route path="/items" element={guard('item', <Items />)} />

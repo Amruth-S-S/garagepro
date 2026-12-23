@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import Icon from './Icon.jsx';
 
@@ -135,3 +135,27 @@ export const Loading = ({ text = 'Loading…' }) => <div className="loading" rol
 export const Empty = ({ text, icon = 'masters' }) => (
   <div className="empty"><span className="empty-icon"><Icon name={icon} size={26} /></span><p>{text}</p></div>
 );
+
+// Dialog over the page. Closes on Esc, the close button or a click on the dimmed background.
+export function Modal({ title, icon, onClose, children, footer }) {
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const key = (e) => e.key === 'Escape' && close.current();
+    document.addEventListener('keydown', key);
+    document.body.style.overflow = 'hidden';
+    return () => { document.removeEventListener('keydown', key); document.body.style.overflow = ''; };
+  }, []);
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={title}>
+        <header className="modal-head">
+          <h2>{icon && <Icon name={icon} size={20} />}{title}</h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="close" size={20} /></button>
+        </header>
+        <div className="modal-body">{children}</div>
+        {footer && <footer className="modal-foot">{footer}</footer>}
+      </div>
+    </div>
+  );
+}

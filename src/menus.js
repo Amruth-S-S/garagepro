@@ -2,6 +2,7 @@
 export const MENU = [
   { key: 'dashboard', label: 'Dashboard', path: '/dashboard', icon: 'dashboard', hint: 'Workshop at a glance' },
   { label: 'Masters', icon: 'masters', children: [
+    { key: 'organization', label: 'Organization', path: '/organization', icon: 'building', hint: 'Company details and logo' },
     { key: 'employee', label: 'Employee', path: '/employees', icon: 'employee', hint: 'Staff and engineers' },
     { key: 'uom', label: 'UOM', path: '/uom', icon: 'uom', hint: 'Units of measure' },
     { key: 'item', label: 'Item master', path: '/items', icon: 'item', hint: 'Parts, rates and stock' },

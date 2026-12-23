@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { api } from '../api.js';
 import { date, money, rupeesInWords } from '../format.js';
-import { Alert, AutoField, DataTable, FormButtons, Header, Plate, Status, useLoad } from '../components/ui.jsx';
+import { Alert, AutoField, DataTable, Empty, FormButtons, Header, Loading, Modal, Plate, Status, useLoad } from '../components/ui.jsx';
+import Bill from '../components/Bill.jsx';
 import Icon from '../components/Icon.jsx';
 import { toast } from '../components/Toast.jsx';
 
@@ -24,38 +25,109 @@ function Summary({ title, t }) {
   );
 }
 
-// Printed at the top of every bill. Set these in frontend/.env.
-const { VITE_GARAGE_NAME: NAME = 'GaragePro', VITE_GARAGE_ADDRESS: ADDRESS = '', VITE_GARAGE_GSTIN: GSTIN = '' } = import.meta.env;
-
-function View({ doc, title, onBack, onCancel }) {
+function View({ doc, title, kind, onBack, onCancel }) {
+  const { data: org } = useLoad('/organization');
   return (
     <>
-      <Header title={`${title} ${doc.doc_no}`} icon={title === 'Invoice' ? 'invoice' : 'estimate'}>
-        <button className="btn ghost" onClick={onBack}><Icon name="back" size={18} />Back</button>
-        {doc.status === 'Active' && <button className="btn ghost danger" onClick={onCancel}><Icon name="ban" size={18} />Cancel {title.toLowerCase()}</button>}
-        <button className="btn primary" onClick={() => window.print()}><Icon name="printer" size={18} />Print or save PDF</button>
-      </Header>
-      <div className="card">
-        <div className="seller">
-          <h2>{NAME}</h2>
-          {ADDRESS && <p>{ADDRESS}</p>}
-          {GSTIN && <p>GSTIN: {GSTIN}</p>}
-          <strong>{title === 'Invoice' ? 'Tax invoice' : 'Estimate'} {doc.doc_no}</strong>
-        </div>
-        <div className="bill-head">
-          <div><h2>{doc.customer_name}</h2>
-            <p>{[doc.address, doc.city, doc.state, doc.pincode].filter(Boolean).join(', ')}</p>
-            <p>{[doc.contact, doc.email].filter(Boolean).join(', ')}</p>
-            {doc.gst_number && <p>GSTIN: {doc.gst_number}</p>}
-          </div>
-          <div><p>Date: {date(doc.doc_date)}</p><Status value={doc.status} />{doc.regn_no && <p><Plate no={doc.regn_no} /> {doc.model}</p>}{doc.mileage != null && <p>{doc.mileage} km</p>}</div>
-        </div>
-        <DataTable search={false} rows={doc.items} columns={[{ key: 'item_name', label: 'Item' }, { key: 'hsn_code', label: 'HSN' }, { key: 'uom', label: 'UOM' },
-          { key: 'rate', label: 'Rate', num: true, render: money }, { key: 'qty', label: 'Qty', num: true }, { key: 'value', label: 'Value', num: true, render: money },
-          ...['cgst', 'sgst', 'igst'].map((k) => ({ key: k, label: k.toUpperCase(), num: true, render: (v, r) => `${r[`${k}_pct`]}%: ${money(v)}` }))]} />
-        <Summary title={title} t={doc} />
+      <div className="no-print">
+        <Header title={`${title} ${doc.doc_no}`} icon={kind} hint={doc.status === 'Cancelled' ? 'This document is cancelled.' : 'Check the details, then print or save as PDF.'}>
+          <button className="btn ghost" onClick={onBack}><Icon name="back" size={18} />Back</button>
+          {doc.status === 'Active' && <button className="btn ghost danger" onClick={onCancel}><Icon name="ban" size={18} />Cancel {title.toLowerCase()}</button>}
+          <button className="btn primary" onClick={() => window.print()}><Icon name="printer" size={18} />Print or save PDF</button>
+        </Header>
+        {org && !org.name && <div className="alert error"><Icon name="alert" size={20} /><span>Company details are missing. Add them in Masters → Organization so they print on bills.</span></div>}
       </div>
+      <div className="bill-paper">{org ? <Bill doc={doc} org={org} kind={kind} /> : <Loading />}</div>
     </>
+  );
+}
+
+// Invoice form: choose an estimate, see what it holds, and copy the chosen items into the invoice.
+function PullEstimate({ items, onClose, onPick }) {
+  const { data, error } = useLoad('/estimates');
+  const [search, setSearch] = useState('');
+  const [est, setEst] = useState(null);
+  const [picked, setPicked] = useState([]);
+  const [loadingId, setLoadingId] = useState(null);
+  const active = new Set((items || []).map((x) => x.id));
+
+  const open = async (id) => {
+    setLoadingId(id);
+    try {
+      const d = await api(`/estimates/${id}`);
+      setEst(d);
+      setPicked(d.items.map((l) => active.has(l.item_id)));
+    } catch (err) { toast.error(err.message); } finally { setLoadingId(null); }
+  };
+
+  if (est) {
+    const chosen = est.items.filter((_, i) => picked[i]);
+    const total = chosen.reduce((t, l) => t + Number(l.value) + Number(l.cgst) + Number(l.sgst) + Number(l.igst), 0);
+    const all = est.items.every((l, i) => picked[i] || !active.has(l.item_id));
+    return (
+      <Modal title={`Estimate ${est.doc_no}`} icon="estimate" onClose={onClose} footer={<>
+        <button type="button" className="btn ghost" onClick={() => setEst(null)}><Icon name="back" size={18} />All estimates</button>
+        <button type="button" className="btn primary" disabled={!chosen.length} onClick={() => onPick(est, chosen)}>
+          <Icon name="check" size={18} />Add {chosen.length} item{chosen.length === 1 ? '' : 's'} to invoice
+        </button>
+      </>}>
+        <div className="pull-info">
+          <div><small>Customer</small><b>{est.customer_name}</b><span>{[est.city, est.contact].filter(Boolean).join(', ')}</span></div>
+          <div><small>Vehicle</small>{est.regn_no ? <><Plate no={est.regn_no} /><span>{est.model}</span></> : <span>Not given</span>}</div>
+          <div><small>Date</small><b>{date(est.doc_date)}</b>{est.mileage != null && <span>{est.mileage} km</span>}</div>
+        </div>
+        <div className="table-wrap">
+          <table className="pull-table">
+            <thead><tr>
+              <th><input type="checkbox" aria-label="Select all items" checked={all}
+                onChange={(e) => setPicked(est.items.map((l) => e.target.checked && active.has(l.item_id)))} /></th>
+              <th>Item</th><th>HSN</th><th className="num">Qty</th><th className="num">Rate</th><th>Tax</th><th className="num">Total</th>
+            </tr></thead>
+            <tbody>
+              {est.items.map((l, i) => {
+                const ok = active.has(l.item_id);
+                const tax = Number(l.igst_pct) ? `IGST ${Number(l.igst_pct)}%` : Number(l.cgst_pct) ? `GST ${Number(l.cgst_pct) + Number(l.sgst_pct)}%` : 'No tax';
+                return (
+                  <tr key={l.id} className={ok ? (picked[i] ? 'on' : '') : 'off'} onClick={() => ok && setPicked((p) => p.map((v, j) => (j === i ? !v : v)))}>
+                    <td><input type="checkbox" aria-label={`Use ${l.item_name}`} checked={!!picked[i]} disabled={!ok} onChange={() => {}} /></td>
+                    <td>{l.item_name}{!ok && <small className="pull-warn">No longer in Item master, cannot be added</small>}</td>
+                    <td>{l.hsn_code}</td><td className="num">{Number(l.qty)} {l.uom}</td><td className="num">{money(l.rate)}</td><td>{tax}</td>
+                    <td className="num">{money(Number(l.value) + Number(l.cgst) + Number(l.sgst) + Number(l.igst))}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <p className="pull-total"><span>Selected: {chosen.length} of {est.items.length} items</span><b>{money(total)}</b></p>
+        <p className="hint">Customer, vehicle and the selected items are copied into the invoice. You can change anything and add more items after that.</p>
+      </Modal>
+    );
+  }
+
+  const q = search.trim().toLowerCase();
+  const rows = (data || []).filter((d) => d.status === 'Active'
+    && (!q || [d.doc_no, d.customer_name, d.regn_no].some((v) => String(v || '').toLowerCase().includes(q))));
+  return (
+    <Modal title="Pull from estimate" icon="estimate" onClose={onClose}>
+      <label className="search pull-search">
+        <Icon name="search" size={18} />
+        <input autoFocus value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by estimate no, customer or vehicle no" aria-label="Search estimates" />
+      </label>
+      <Alert error={error} />
+      {!data && !error && <Loading />}
+      {data && !rows.length && <Empty icon="estimate" text={q ? 'No estimates match your search.' : 'No active estimates yet.'} />}
+      <div className="pull-list">
+        {rows.map((d) => (
+          <button type="button" key={d.id} className="pull-row" onClick={() => open(d.id)} disabled={loadingId != null}>
+            <span><b>{d.doc_no}</b><small>{date(d.doc_date)}</small></span>
+            <span><b>{d.customer_name}</b>{d.regn_no ? <Plate no={d.regn_no} /> : <small>No vehicle</small>}</span>
+            <span className="num"><b>{money(d.grand_total)}</b><small>{loadingId === d.id ? 'Opening…' : 'View items'}</small></span>
+            <Icon name="right" size={18} />
+          </button>
+        ))}
+      </div>
+    </Modal>
   );
 }
 
@@ -69,6 +141,7 @@ export default function Documents({ kind }) {
   const [view, setView] = useState(null);
   const [msg, setMsg] = useState({});
   const [busy, setBusy] = useState(false);
+  const [pulling, setPulling] = useState(false);
 
   const change = (name, value) => setForm((f) => {
     if (name !== 'customer_id') return { ...f, [name]: value };
@@ -86,6 +159,23 @@ export default function Documents({ kind }) {
       return next;
     }),
   }));
+  const pullEstimate = (est, lines) => {
+    if (!customers?.some((c) => c.id === est.customer_id)) { toast.error('The customer on this estimate is no longer active.'); return; }
+    const pct = (v) => (Number(v) ? Number(v) : '');
+    setForm((f) => ({
+      ...f,
+      customer_id: String(est.customer_id), vehicle_id: est.vehicle_id ? String(est.vehicle_id) : '',
+      ...Object.fromEntries(['address', 'city', 'state', 'pincode', 'contact', 'email', 'gst_number'].map((k) => [k, est[k] || ''])),
+      mileage: est.mileage ?? '',
+      from_estimate: est.doc_no,
+      items: [
+        ...lines.map((l) => ({ item_id: String(l.item_id), rate: l.rate, qty: Number(l.qty), cgst_pct: pct(l.cgst_pct), sgst_pct: pct(l.sgst_pct), igst_pct: pct(l.igst_pct) })),
+        ...f.items.filter((l) => l.item_id), // rows already typed in stay below
+      ],
+    }));
+    setPulling(false);
+    toast.success(`${lines.length} item${lines.length === 1 ? '' : 's'} copied from ${est.doc_no}. Add more items if needed.`);
+  };
   const show = async (id) => {
     try { setView(await api(`${base}/${id}`)); } catch (err) { toast.error(err.message); }
   };
@@ -102,7 +192,7 @@ export default function Documents({ kind }) {
     try { await api(`${base}/${view.id}/cancel`, { method: 'POST' }); await show(view.id); reload(); toast.success(`${title} ${view.doc_no} cancelled.`); } catch (err) { toast.error(err.message); }
   };
 
-  if (view) return <><View doc={view} title={title} onBack={() => setView(null)} onCancel={cancelDoc} /></>;
+  if (view) return <><View doc={view} title={title} kind={kind} onBack={() => setView(null)} onCancel={cancelDoc} /></>;
 
   if (!form) {
     return (
@@ -130,9 +220,13 @@ export default function Documents({ kind }) {
 
   return (
     <>
-      <Header title={`Add ${title.toLowerCase()}`} icon={kind} hint="Enter customer, vehicle and item details." />
+      <Header title={`Add ${title.toLowerCase()}`} icon={kind} hint="Enter customer, vehicle and item details.">
+        {kind === 'invoice' && <button type="button" className="btn ghost" onClick={() => setPulling(true)}><Icon name="download" size={18} />Pull from estimate</button>}
+      </Header>
+      {pulling && <PullEstimate items={items} onClose={() => setPulling(false)} onPick={pullEstimate} />}
       <form className="card" onSubmit={save}>
         <Alert {...msg} />
+        {form.from_estimate && <div className="alert ok pulled"><Icon name="checkCircle" size={20} /><span>Details copied from estimate <b>{form.from_estimate}</b>. Check them, add any extra items, then save.</span></div>}
         <div className="grid">
           {field({ name: 'customer_id', label: 'Customer name', type: 'select', required: true, wide: true, options: (customers || []).map((c) => ({ value: c.id, label: c.name })) })}
           {field({ name: 'address', label: 'Customer address', type: 'textarea' })}
@@ -144,9 +238,12 @@ export default function Documents({ kind }) {
         </div>
         <div className="section-head">
           <div><h2>Item details</h2><p className="hint">For each item, enter IGST, or both CGST and SGST.</p></div>
-          <button type="button" className="btn primary" onClick={() => setForm({ ...form, items: [...form.items, { qty: 1 }] })}><Icon name="plus" size={18} />Add item row</button>
+          <div className="section-actions">
+            {kind === 'invoice' && <button type="button" className="btn ghost" onClick={() => setPulling(true)}><Icon name="download" size={18} />Pull from estimate</button>}
+            <button type="button" className="btn primary" onClick={() => setForm({ ...form, items: [...form.items, { qty: 1 }] })}><Icon name="plus" size={18} />Add item row</button>
+          </div>
         </div>
-        {!form.items.length && <p className="empty">No items added yet. Use “Add item row”.</p>}
+        {!form.items.length && <p className="empty">No items added yet. Use “Add item row”{kind === 'invoice' ? ' or “Pull from estimate”' : ''}.</p>}
         {form.items.map((l, i) => {
           const c = calc(l);
           const item = items?.find((x) => x.id === Number(l.item_id));
